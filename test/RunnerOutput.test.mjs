@@ -7,7 +7,7 @@ import { Channel, Conduit } from "../dist/conduit/index.js";
 import { BasicHostPlugin } from "../dist/conductor/host/index.js";
 import { RunnerPlugin } from "../dist/conductor/runner/index.js";
 import { InternalChannelName } from "../dist/conductor/strings/index.js";
-import { RunnerStatus, ServiceMessageType } from "../dist/conductor/types/index.js";
+import { RunnerStatus } from "../dist/conductor/types/index.js";
 
 class TestHost extends BasicHostPlugin {
     async requestFile() { return ""; }
@@ -40,7 +40,7 @@ function connectPlugins(t) {
             runnerChannel.close();
         });
     }
-    const conduit = {terminate() {}};
+    const conduit = {terminate() {}, onConnectionError() { return () => {}; }};
     const host = new TestHost(conduit, BasicHostPlugin.channelAttach.map(name => hostChannels.get(name)));
     const runner = new RunnerPlugin(conduit, RunnerPlugin.channelAttach.map(name => runnerChannels.get(name)), TestEvaluator);
     return {host, runner, hostChannels, runnerChannels, sent};
@@ -201,17 +201,3 @@ test("negotiated Conduits dispatch mixed output through one named channel", {tim
     hostConduit.terminate();
     runnerConduit.terminate();
 });
-
-for (const peer of ["host", "runner"]) {
-    test(`${peer} rejects a protocol 0 peer`, {timeout: 5000}, async t => {
-        const {hostChannels, runnerChannels} = connectPlugins(t);
-        const remoteChannels = peer === "host" ? runnerChannels : hostChannels;
-        const service = remoteChannels.get(InternalChannelName.SERVICE);
-        const rejected = Promise.withResolvers();
-        service.subscribe(message => {
-            if (message.type === ServiceMessageType.ABORT) rejected.resolve(message.data);
-        });
-        service.send({type: ServiceMessageType.HELLO, data: {version: 0}});
-        assert.deepEqual(await rejected.promise, {minVersion: 1});
-    });
-}

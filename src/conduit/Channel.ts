@@ -7,12 +7,15 @@ export class Channel<T> implements IChannel<T> {
 
     /** The underlying MessagePort of this Channel. */
     private __port!: MessagePort; // replacePort assigns this in the constructor
+    private readonly __ports = new Set<MessagePort>();
 
     /** The callbacks subscribed to this Channel. */
     private readonly __subscribers: Set<Subscriber<T>> = new Set();
 
     /** Is the Channel in a valid state? */
     private __isAlive: boolean = true;
+    private __closedReason?: Error;
+    private readonly __closeListeners = new Set<(reason: Error) => void>();
 
     /** Messages held temporarily while waiting for a listener. */
     private __waitingMessages?: T[] = [];
@@ -32,13 +35,25 @@ export class Channel<T> implements IChannel<T> {
         }
     }
     unsubscribe(subscriber: Subscriber<T>): void {
-        this.__verifyAlive();
         this.__subscribers.delete(subscriber);
     }
-    close(): void {
-        this.__verifyAlive();
+    onClose(listener: (reason: Error) => void): () => void {
+        if (this.__closedReason) listener(this.__closedReason);
+        else this.__closeListeners.add(listener);
+        return () => { this.__closeListeners.delete(listener); };
+    }
+    close(reason: Error = new ConductorInternalError(`Channel ${this.name} has been closed`)): void {
+        if (!this.__isAlive) return;
         this.__isAlive = false;
-        this.__port?.close();
+        this.__closedReason = reason;
+        for (const port of this.__ports) port.close();
+        this.__ports.clear();
+        this.__subscribers.clear();
+        this.__waitingMessages = undefined;
+        for (const listener of this.__closeListeners) {
+            try { listener(reason); } catch (error) { console.error("Channel close listener failed", error); }
+        }
+        this.__closeListeners.clear();
     }
 
     /**
@@ -54,7 +69,7 @@ export class Channel<T> implements IChannel<T> {
      * @param data The data to be dispatched to subscribers.
      */
     private __dispatch(data: T): void {
-        this.__verifyAlive();
+        if (!this.__isAlive) return;
         if (this.__waitingMessages) {
             // set a limit on how many setup messages to hold
             // this prevents unlimited memory leak if the channel will never be listened to
@@ -76,7 +91,9 @@ export class Channel<T> implements IChannel<T> {
      * @param port The MessagePort to listen to.
      */
     listenToPort(port: MessagePort): void {
+        this.__ports.add(port);
         port.addEventListener("message", e => this.__dispatch(e.data));
+        port.addEventListener("messageerror", () => this.__onMessageError?.());
         port.start();
     }
 
@@ -87,11 +104,12 @@ export class Channel<T> implements IChannel<T> {
     replacePort(port: MessagePort): void {
         this.__verifyAlive();
         this.__port?.close();
+        this.__ports.delete(this.__port);
         this.__port = port;
         this.listenToPort(port);
     }
 
-    constructor(name: string, port: MessagePort) {
+    constructor(name: string, port: MessagePort, private readonly __onMessageError?: () => void) {
         this.name = name;
         this.replacePort(port);
     }

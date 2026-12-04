@@ -1,4 +1,3 @@
-import { Constant } from "../../common/Constant";
 import type { ConductorError } from "../../common/errors";
 import { ConductorInternalError } from "../../common/errors/ConductorInternalError";
 import { importExternalPlugin, importExternalModule } from "../../common/util";
@@ -6,7 +5,7 @@ import { type IConduit, type IChannelQueue, ChannelQueue, makeRpc, checkIsPlugin
 import type { IHostFileRpc, IHostPluginRpc } from "../host";
 import type { IModulePlugin, ModuleClass } from "../module";
 import { InternalChannelName, InternalPluginId } from "../strings";
-import { RunnerStatus, ServiceMessageType, HelloServiceMessage, AbortServiceMessage, type EntryServiceMessage, type Chunk, type IChunkMessage, type IIOMessage, type IRunnerOutputMessage, type IServiceMessage, type IStatusMessage, } from "../types";
+import { RunnerStatus, ServiceMessageType, type Chunk, type IChunkMessage, type IIOMessage, type IRunnerOutputMessage, type IServiceMessage, type IStatusMessage, } from "../types";
 import { type EvaluatorClass, type IEvaluator, type IInterfacableEvaluator, type IRunnerPlugin } from "./types";
 
 @checkIsPluginClass
@@ -24,31 +23,15 @@ export class RunnerPlugin implements IRunnerPlugin {
     private readonly __statusChannel: IChannel<IStatusMessage>;
     private readonly __pluginRpc: Remote<IHostPluginRpc>;
 
-    // @ts-expect-error TODO: figure proper way to typecheck this
-    private readonly __serviceHandlers = new Map<ServiceMessageType, (message: IServiceMessage) => void>([
-        [ServiceMessageType.HELLO, function helloServiceHandler(this: RunnerPlugin, message: HelloServiceMessage) {
-            if (message.data.version < Constant.PROTOCOL_MIN_VERSION) {
-                this.__serviceChannel.send(new AbortServiceMessage(Constant.PROTOCOL_MIN_VERSION));
-                console.error(`Host's protocol version (${message.data.version}) must be at least ${Constant.PROTOCOL_MIN_VERSION}`);
-            } else {
-                console.log(`Host is using protocol version ${message.data.version}`);
-            }
-        }],
-        [ServiceMessageType.ABORT, function abortServiceHandler(this: RunnerPlugin, message: AbortServiceMessage) {
-            console.error(`Host expects at least protocol version ${message.data.minVersion}, but we are on version ${Constant.PROTOCOL_VERSION}`);
-            this.__conduit.terminate();
-        }],
-        [ServiceMessageType.ENTRY, async function entryServiceHandler(this: RunnerPlugin, message: EntryServiceMessage) {
-            try {
-                await this.__evaluator.startEvaluator(message.data);
-            } catch (e) {
-                console.error("Evaluator error:", e);
-                // BasicEvaluator already sends RunnerStatus.ERROR; this is a safety net for
-                // evaluator subclasses that override startEvaluator without the same guarantee.
-                this.updateStatus(RunnerStatus.ERROR, true);
-            }
-        }]
-    ]);
+    private async __startEvaluator(entryPoint: string): Promise<void> {
+        try {
+            await this.__evaluator.startEvaluator(entryPoint);
+        } catch (error) {
+            if (this.__conduit.state === "failed" || this.__conduit.state === "closed") return;
+            console.error("Evaluator error:", error);
+            this.updateStatus(RunnerStatus.ERROR, true);
+        }
+    }
 
     requestFile(fileName: string): Promise<string | undefined> {
         return this.__fileRpc.requestFile(fileName);
@@ -141,12 +124,10 @@ export class RunnerPlugin implements IRunnerPlugin {
         this.__statusChannel = statusChannel;
         this.__pluginRpc = makeRpc<{}, IHostPluginRpc>(pluginChannel, {});
 
-        this.__serviceChannel.send(new HelloServiceMessage());
-        this.__serviceChannel.subscribe(message => {
-            this.__serviceHandlers.get(message.type)?.call(this, message);
-        });
-
         this.__evaluator = new evaluatorClass(this);
         this.__isCompatibleWithModules = (this.__evaluator as IInterfacableEvaluator).hasDataInterface ?? false;
+        this.__serviceChannel.subscribe(message => {
+            if (message.type === ServiceMessageType.ENTRY) void this.__startEvaluator(message.data);
+        });
     }
 }
