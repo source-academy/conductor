@@ -1,5 +1,4 @@
 import { Constant } from "../common/Constant";
-import { Queue } from "../common/ds";
 import { ConductorConnectionError, type ConnectionErrorCode, type ConnectionErrorDetails } from "../common/errors/ConductorConnectionError";
 import { AbortServiceMessage, HelloServiceMessage, type IServiceMessage } from "../common/protocol/messages";
 import { ServiceMessageType } from "../common/protocol/ServiceMessageType";
@@ -21,7 +20,7 @@ export class ConnectionProtocol {
     private __releasing = false;
     private __timer?: ReturnType<typeof setTimeout>;
     private __send?: (message: IServiceMessage) => void;
-    private readonly __queued = new Queue<QueuedOperation>();
+    private readonly __queued = new Map<QueuedOperation, object>();
 
     get failure(): ConductorConnectionError | undefined { return this.__failure; }
     get canDispatch(): boolean { return this.state === "ready" && !this.__releasing; }
@@ -52,18 +51,26 @@ export class ConnectionProtocol {
         else if (message.type === ServiceMessageType.HELLO) this.__hello(message.data);
     }
 
-    enqueue(operation: QueuedOperation): void {
+    enqueue(operation: QueuedOperation, owner: object): void {
         this.assertOpen();
         if (this.canDispatch) {
             operation.run();
             return;
         }
-        if (this.__queued.length >= 1024) {
+        if (this.__queued.size >= 1024) {
             operation.discard?.();
             this.fail("CONDUCTOR_HANDSHAKE_BUFFER_LIMIT", "Too much application traffic was queued before the Conductor handshake");
             throw this.__failure;
         }
-        this.__queued.push(operation);
+        this.__queued.set(operation, owner);
+    }
+
+    cancel(owner: object): void {
+        for (const [operation, queuedOwner] of this.__queued) {
+            if (queuedOwner !== owner) continue;
+            this.__queued.delete(operation);
+            operation.discard?.();
+        }
     }
 
     assertOpen(): void {
@@ -135,8 +142,9 @@ export class ConnectionProtocol {
         this.state = "ready";
         this.__releasing = true;
         try {
-            while (this.__queued.length && this.state === "ready") {
-                const operation = this.__queued.pop();
+            while (this.__queued.size && this.state === "ready") {
+                const operation = this.__queued.keys().next().value!;
+                this.__queued.delete(operation);
                 try { operation.run(); } catch (error) { operation.discard?.(); throw error; }
             }
             if (this.state === "ready") {
@@ -172,7 +180,10 @@ export class ConnectionProtocol {
     }
 
     private __discard(): void {
-        while (this.__queued.length) this.__queued.pop().discard?.();
+        for (const operation of this.__queued.keys()) {
+            this.__queued.delete(operation);
+            operation.discard?.();
+        }
     }
 
     private __isVersion(value: unknown): value is number {

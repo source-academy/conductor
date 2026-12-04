@@ -23,6 +23,11 @@ export class Conduit implements IConduit {
     private readonly __onMessage = (event: MessageEvent) => this.__handlePort(event.data);
     private readonly __onError = (event: Event) => this.__protocol.fail("CONDUCTOR_TRANSPORT_ERROR", "message" in event ? String(event.message) : "Conductor transport failed");
     private readonly __onMessageError = () => this.__protocol.fail("CONDUCTOR_TRANSPORT_ERROR", "Conductor could not deserialize a transport message");
+    private readonly __consumeServiceMessage = (message: unknown): boolean => {
+        if (!isHandshakeMessage(message)) return false;
+        this.__protocol.receive(message);
+        return true;
+    };
 
     /** Reports fatal failures after ready has resolved. Startup failures reject ready instead. */
     onConnectionError(listener: (error: ConductorConnectionError) => void): () => void {
@@ -39,9 +44,12 @@ export class Conduit implements IConduit {
         if (!this.__views.has(name)) this.__views.set(name, new GatedChannel(this.__rawChannel(name), this.__protocol, name === SERVICE_CHANNEL));
         return this.__views.get(name)!;
     }
+    private __createChannel(name: string, port: MessagePort): Channel<any> {
+        return new Channel(name, port, this.__onMessageError, name === SERVICE_CHANNEL ? this.__consumeServiceMessage : undefined);
+    }
     private __negotiateChannel(channelName: string): void {
         const { port1, port2 } = new MessageChannel();
-        const channel = new Channel(channelName, port1, this.__onMessageError);
+        const channel = this.__createChannel(channelName, port1);
         this.__channels.set(channelName, channel);
         try {
             this.__link.postMessage([channelName, port2], [port2]);
@@ -121,7 +129,7 @@ export class Conduit implements IConduit {
                 channel.replacePort(port);
             }
         } else { // register the new channel
-            const channel = new Channel(channelName, port, this.__onMessageError);
+            const channel = this.__createChannel(channelName, port);
             this.__channels.set(channelName, channel);
         }
     }
@@ -134,7 +142,7 @@ export class Conduit implements IConduit {
         this.__parent = parent;
         this.__protocol = new ConnectionProtocol(parent, (error, wasReady) => {
             try {
-                if (wasReady) for (const listener of this.__errors) this.__cleanup(() => listener(error));
+                if (wasReady) for (const listener of [...this.__errors]) this.__cleanup(() => listener(error));
             } finally {
                 this.terminate();
             }
@@ -145,7 +153,6 @@ export class Conduit implements IConduit {
             link.addEventListener("error", this.__onError);
             link.addEventListener("messageerror", this.__onMessageError);
             const service = this.__rawChannel(SERVICE_CHANNEL);
-            service.subscribe(message => { if (isHandshakeMessage(message)) this.__protocol.receive(message); });
             this.__protocol.start(message => service.send(message), timeoutMs);
         } catch (error) {
             this.__protocol.fail("CONDUCTOR_TRANSPORT_ERROR", `Cannot initialize Conductor connection: ${String(error)}`);

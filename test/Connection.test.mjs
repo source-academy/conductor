@@ -275,7 +275,7 @@ test("an unregistered plugin is not destroyed again during reentrant teardown", 
     assert.deepEqual(destroyed, ["removed", "remaining"]);
 });
 
-test("ENTRY is released only after the runner handshake, with its evaluator initialized", {timeout: 3000}, async t => {
+test("ENTRY arriving before RunnerPlugin registration is retained after readiness", {timeout: 3000}, async t => {
     const {host, runner} = connected(t);
     const started = Promise.withResolvers();
     class Evaluator {
@@ -284,8 +284,89 @@ test("ENTRY is released only after the runner handshake, with its evaluator init
     const hostPlugin = host.registerPlugin(TestHost);
     hostPlugin.startEvaluator("/main.py");
     await Promise.all([host.ready, runner.ready]);
+    await new Promise(resolve => setTimeout(resolve, 20));
     runner.registerPlugin(RunnerPlugin, Evaluator);
     assert.equal(await started.promise, "/main.py");
+});
+
+test("ENTRY buffered before HELLO reaches a later RunnerPlugin in order", {timeout: 3000}, async t => {
+    const {conduit, ports} = isolated(t);
+    const service = ports.get("__service");
+    service.postMessage({type: ServiceMessageType.ENTRY, data: "/first.py"});
+    service.postMessage({type: ServiceMessageType.ENTRY, data: "/second.py"});
+    service.postMessage(hello());
+    await conduit.ready;
+    const received = [];
+    const done = Promise.withResolvers();
+    conduit.registerPlugin(RunnerPlugin, class {
+        async startEvaluator(file) {
+            received.push(file);
+            if (received.length === 2) done.resolve();
+        }
+    });
+    await done.promise;
+    assert.deepEqual(received, ["/first.py", "/second.py"]);
+});
+
+test("receiveError can terminate without suppressing other failure observers", {timeout: 3000}, async t => {
+    const harness = isolated(t);
+    const host = harness.conduit.registerPlugin(TestHost);
+    const errors = [];
+    host.receiveError = error => {
+        errors.push(error);
+        harness.conduit.terminate();
+    };
+    harness.conduit.onConnectionError(error => errors.push(error));
+    harness.ports.get("__service").postMessage(hello());
+    await harness.conduit.ready;
+    harness.events.dispatchEvent(new Event("error"));
+    assert.equal(errors.length, 2);
+    assert.equal(errors[0], errors[1]);
+    assert.equal(harness.terminated, 1);
+});
+
+test("closing a pre-ready feature cancels its sends and transfers without failing other channels", {timeout: 3000}, async t => {
+    const {conduit, ports} = isolated(t);
+    const {channel: cancelled} = conduit.registerPlugin(Feature);
+    class OtherFeature extends Feature { static channelAttach = ["other"]; }
+    const {channel: kept} = conduit.registerPlugin(OtherFeature);
+    const {port1, port2} = new MessageChannel();
+    t.after(() => { port1.close(); port2.close(); });
+    const closedTransfer = once(port2, "close");
+    cancelled.send({port: port1}, [port1]);
+    const pending = makeRpc(cancelled, {}).complete("pri");
+    const rejected = assert.rejects(pending, /closed/);
+    const received = [];
+    const done = Promise.withResolvers();
+    ports.get("other").on("message", value => {
+        received.push(value);
+        if (received.length === 2) done.resolve();
+    });
+    kept.send("first");
+    cancelled.close();
+    assert.throws(() => cancelled.send("late"), /closed/);
+    assert.throws(() => cancelled.subscribe(() => {}), /closed/);
+    await rejected;
+    await closedTransfer;
+    kept.send("second");
+    ports.get("__service").postMessage(hello());
+    await conduit.ready;
+    await done.promise;
+    assert.equal(conduit.state, "ready");
+    assert.deepEqual(received, ["first", "second"]);
+});
+
+test("cancelling queued feature traffic releases its handshake buffer capacity", {timeout: 3000}, async t => {
+    const {conduit, ports} = isolated(t);
+    const {channel: cancelled} = conduit.registerPlugin(Feature);
+    class OtherFeature extends Feature { static channelAttach = ["other"]; }
+    const {channel: kept} = conduit.registerPlugin(OtherFeature);
+    for (let i = 0; i < 1024; i++) cancelled.send(i);
+    cancelled.close();
+    for (let i = 0; i < 1024; i++) kept.send(i);
+    ports.get("__service").postMessage(hello());
+    await conduit.ready;
+    assert.equal(conduit.state, "ready");
 });
 
 test("a callback released by HELLO cannot overtake an earlier queued send", {timeout: 3000}, async t => {

@@ -69,7 +69,7 @@ export class Channel<T> implements IChannel<T> {
      * @param data The data to be dispatched to subscribers.
      */
     private __dispatch(data: T): void {
-        if (!this.__isAlive) return;
+        if (!this.__isAlive || this.__consumeMessage?.(data)) return;
         if (this.__waitingMessages) {
             // set a limit on how many setup messages to hold
             // this prevents unlimited memory leak if the channel will never be listened to
@@ -109,7 +109,7 @@ export class Channel<T> implements IChannel<T> {
         this.listenToPort(port);
     }
 
-    constructor(name: string, port: MessagePort, private readonly __onMessageError?: () => void) {
+    constructor(name: string, port: MessagePort, private readonly __onMessageError?: () => void, private readonly __consumeMessage?: (message: T) => boolean) {
         this.name = name;
         this.replacePort(port);
     }
