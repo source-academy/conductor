@@ -74,11 +74,29 @@ Consult [`language-directory` repository](https://github.com/source-academy/lang
 ### Sending messages
 To send messages between the runner and host, use these methods:
 
-- `sendResult(result: string)` — sends evaluation results as a string over the `__result` channel.
-- `sendError(error: ConductorError)` — sends errors over the `__error` channel.
-- `sendOutput(message: string)` — sends standard output/log messages over the `__stdio` channel.
+- `sendResult(result: any)` — sends an evaluation result, including `undefined`.
+- `sendError(error: ConductorError)` — sends an error.
+- `sendOutput(message: string)` — sends standard output/log messages.
 
 These methods are available on the relevant runner plugin classes. Call the messaging methods on the plugin instance you receive in your evaluator or plugin code.
+
+All three methods use the same `__stdio` channel and MessagePort. Each message has an
+`IRunnerOutputMessage` envelope with a `kind` of `output`, `error`, or `result`.
+The host dispatches these to `receiveOutput`, `receiveError`, and `receiveResult` in send order.
+Input requests use the same channel with `kind: "inputRequest"`, so a prompt follows earlier
+output. Replies from `sendInput` retain the `{ message: string }` payload.
+
+#### Protocol 1 migration
+
+Upgrade and rebuild both the host and evaluator bundles together. Protocol 1 no longer uses
+the separate `__error` and `__result` channels and requires explicit message kinds on
+runner-to-host `__stdio` traffic. The public send/receive methods are unchanged; custom
+plugins that subscribe to these internal channels must use `__stdio` and dispatch by `kind`.
+Protocol 0 peers are rejected through the existing version handshake.
+
+Status updates still use `__status`, which can arrive before earlier output. Keep using
+`sentCount` to wait for delivery before closing a runner. It counts output, error, and result
+messages, including an `undefined` result, but excludes input requests.
 
 ### Updating status
 Evaluators should send status updates through the runner plugin to indicate changes to the program lifecycle.

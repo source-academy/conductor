@@ -3,7 +3,7 @@ import type { ConductorError } from "../../common/errors";
 import { importExternalPlugin } from "../../common/util";
 import { checkIsPluginClass, type PluginClass, makeRpc, type IChannel, type IConduit, type IPlugin } from "../../conduit";
 import { InternalPluginId, InternalChannelName } from "../strings";
-import { type IChunkMessage, type IServiceMessage, RunnerStatus, ServiceMessageType, HelloServiceMessage, AbortServiceMessage, EntryServiceMessage, type Chunk, type IErrorMessage, type IResultMessage, type IStatusMessage, type IIOMessage } from "../types";
+import { type IChunkMessage, type IServiceMessage, RunnerStatus, ServiceMessageType, HelloServiceMessage, AbortServiceMessage, EntryServiceMessage, type Chunk, type IRunnerOutputMessage, type IStatusMessage, type IIOMessage } from "../types";
 import type { IHostFileRpc, IHostPlugin, IHostPluginRpc } from "./types";
 
 @checkIsPluginClass
@@ -67,6 +67,24 @@ export abstract class BasicHostPlugin implements IHostPlugin {
 
     receiveResult?(result: any): void;
 
+    private __receiveOutput(message: IRunnerOutputMessage): void {
+        switch (message.kind) {
+            case "output":
+                this.receiveOutput?.(message.message);
+                break;
+            case "error":
+                this.receiveError?.(message.error);
+                break;
+            case "result":
+                this.receiveResult?.(message.result);
+                break;
+            case "inputRequest":
+                if (this.receiveInputRequest) this.receiveInputRequest(message.message);
+                else this.receiveOutput?.(message.message);
+                break;
+        }
+    }
+
     registerPlugin<Arg extends any[], T extends IPlugin>(pluginClass: PluginClass<Arg, T>, ...arg: Arg): NoInfer<T> {
         return this.__conduit.registerPlugin(pluginClass, ...arg);
     }
@@ -80,8 +98,8 @@ export abstract class BasicHostPlugin implements IHostPlugin {
         return this.registerPlugin(pluginClass as any, ...arg);
     }
 
-    static readonly channelAttach = [InternalChannelName.FILE, InternalChannelName.CHUNK, InternalChannelName.SERVICE, InternalChannelName.STANDARD_IO, InternalChannelName.ERROR, InternalChannelName.STATUS, InternalChannelName.PLUGIN, InternalChannelName.RESULT];
-    constructor(conduit: IConduit, [fileChannel, chunkChannel, serviceChannel, ioChannel, errorChannel, statusChannel, pluginChannel, resultChannel]: IChannel<any>[]) {
+    static readonly channelAttach = [InternalChannelName.FILE, InternalChannelName.CHUNK, InternalChannelName.SERVICE, InternalChannelName.STANDARD_IO, InternalChannelName.STATUS, InternalChannelName.PLUGIN];
+    constructor(conduit: IConduit, [fileChannel, chunkChannel, serviceChannel, ioChannel, statusChannel, pluginChannel]: IChannel<any>[]) {
         this.__conduit = conduit;
 
         makeRpc<IHostFileRpc, {}>(fileChannel, {
@@ -92,25 +110,13 @@ export abstract class BasicHostPlugin implements IHostPlugin {
         this.__serviceChannel = serviceChannel;
 
         this.__ioChannel = ioChannel;
-        ioChannel.subscribe((ioMessage: IIOMessage) => {
-            // Fall back to receiveOutput for hosts that don't implement receiveInputRequest, so
-            // the prompt is still surfaced somewhere instead of being silently dropped.
-            if (ioMessage.kind === "inputRequest" && this.receiveInputRequest) {
-                this.receiveInputRequest(ioMessage.message);
-            } else {
-                this.receiveOutput?.(ioMessage.message);
-            }
-        });
-
-        errorChannel.subscribe((errorMessage: IErrorMessage) => this.receiveError?.(errorMessage.error));
+        ioChannel.subscribe((message: IRunnerOutputMessage) => this.__receiveOutput(message));
 
         statusChannel.subscribe((statusMessage: IStatusMessage) => {
             const {status, isActive, sentCount} = statusMessage;
             this.__status.set(status, isActive);
             this.receiveStatusUpdate?.(status, isActive, sentCount);
         });
-
-        resultChannel?.subscribe((resultMessage: IResultMessage) => this.receiveResult?.(resultMessage.result));
 
         makeRpc<IHostPluginRpc, {}>(pluginChannel, {
             requestLoadPlugin: this.requestLoadPlugin.bind(this),

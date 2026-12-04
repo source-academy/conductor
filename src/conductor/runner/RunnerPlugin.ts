@@ -6,7 +6,7 @@ import { type IConduit, type IChannelQueue, ChannelQueue, makeRpc, checkIsPlugin
 import type { IHostFileRpc, IHostPluginRpc } from "../host";
 import type { IModulePlugin, ModuleClass } from "../module";
 import { InternalChannelName, InternalPluginId } from "../strings";
-import { RunnerStatus, ServiceMessageType, HelloServiceMessage, AbortServiceMessage, type EntryServiceMessage, type Chunk, type IChunkMessage, type IErrorMessage, type IIOMessage, type IResultMessage, type IServiceMessage, type IStatusMessage, } from "../types";
+import { RunnerStatus, ServiceMessageType, HelloServiceMessage, AbortServiceMessage, type EntryServiceMessage, type Chunk, type IChunkMessage, type IIOMessage, type IRunnerOutputMessage, type IServiceMessage, type IStatusMessage, } from "../types";
 import { type EvaluatorClass, type IEvaluator, type IInterfacableEvaluator, type IRunnerPlugin } from "./types";
 
 @checkIsPluginClass
@@ -20,8 +20,7 @@ export class RunnerPlugin implements IRunnerPlugin {
     private readonly __chunkQueue: IChannelQueue<IChunkMessage>;
     private readonly __serviceChannel: IChannel<IServiceMessage>;
     private readonly __ioQueue: IChannelQueue<IIOMessage>;
-    private readonly __resultChannel: IChannel<IResultMessage>;
-    private readonly __errorChannel: IChannel<IErrorMessage>;
+    private readonly __outputChannel: IChannel<IRunnerOutputMessage>;
     private readonly __statusChannel: IChannel<IStatusMessage>;
     private readonly __pluginRpc: Remote<IHostPluginRpc>;
 
@@ -60,9 +59,7 @@ export class RunnerPlugin implements IRunnerPlugin {
     }
 
     async requestInput(prompt?: string): Promise<string> {
-        // Always notify the host that input is being requested, even with no prompt text -
-        // otherwise the runner blocks with no signal at all reaching the host.
-        this.__ioQueue.send({ message: prompt ?? "", kind: "inputRequest" });
+        this.__outputChannel.send({ message: prompt ?? "", kind: "inputRequest" });
         const { message } = await this.__ioQueue.receive();
         return message;
     }
@@ -72,27 +69,22 @@ export class RunnerPlugin implements IRunnerPlugin {
         return out?.message;
     }
 
-    /**
-     * Counts sendOutput/sendResult/sendError calls, stamped onto the next status update as
-     * sentCount (see IStatusMessage) so the host can wait for its own received count to catch up
-     * before treating a terminal STOPPED/ERROR as safe to act on — output/result/error each ride
-     * their own MessagePort with no cross-channel ordering guarantee relative to STATUS.
-     */
+    // Status has its own port, so hosts still need a delivery watermark.
     private __sentCount: number = 0;
 
     sendOutput(message: string): void {
+        this.__outputChannel.send({ kind: "output", message });
         this.__sentCount++;
-        this.__ioQueue.send({ message });
     }
 
     sendResult(result: any): void {
+        this.__outputChannel.send({ kind: "result", result });
         this.__sentCount++;
-        this.__resultChannel.send({ result });
     }
 
     sendError(error: ConductorError): void {
+        this.__outputChannel.send({ kind: "error", error });
         this.__sentCount++;
-        this.__errorChannel.send({ error });
     }
 
     updateStatus(status: RunnerStatus, isActive: boolean): void {
@@ -134,10 +126,10 @@ export class RunnerPlugin implements IRunnerPlugin {
         return this.registerModule(moduleClass);
     }
 
-    static readonly channelAttach = [InternalChannelName.FILE, InternalChannelName.CHUNK, InternalChannelName.SERVICE, InternalChannelName.STANDARD_IO, InternalChannelName.RESULT, InternalChannelName.ERROR, InternalChannelName.STATUS, InternalChannelName.PLUGIN];
+    static readonly channelAttach = [InternalChannelName.FILE, InternalChannelName.CHUNK, InternalChannelName.SERVICE, InternalChannelName.STANDARD_IO, InternalChannelName.STATUS, InternalChannelName.PLUGIN];
     constructor(
         conduit: IConduit,
-        [fileChannel, chunkChannel, serviceChannel, ioChannel, resultChannel, errorChannel, statusChannel, pluginChannel]: IChannel<any>[],
+        [fileChannel, chunkChannel, serviceChannel, ioChannel, statusChannel, pluginChannel]: IChannel<any>[],
         evaluatorClass: EvaluatorClass
     ) {
         this.__conduit = conduit;
@@ -145,8 +137,7 @@ export class RunnerPlugin implements IRunnerPlugin {
         this.__chunkQueue = new ChannelQueue(chunkChannel);
         this.__serviceChannel = serviceChannel;
         this.__ioQueue = new ChannelQueue(ioChannel);
-        this.__resultChannel = resultChannel;
-        this.__errorChannel = errorChannel;
+        this.__outputChannel = ioChannel;
         this.__statusChannel = statusChannel;
         this.__pluginRpc = makeRpc<{}, IHostPluginRpc>(pluginChannel, {});
 
