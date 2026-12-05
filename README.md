@@ -4,6 +4,13 @@ Needs Node 24 (the version in `.node-version`; see the [Node.js version](https:/
 
 Source Academy standard communication interface for languages
 
+## Contributing and releases
+
+Add a changeset with `yarn changeset` for changes that need a release, or
+`yarn changeset --empty` for docs/tooling changes that do not. Versions and
+changelogs are prepared in a release PR. See [Releases](docs/releases.md) for
+the automated publishing flow and one-time setup.
+
 ## Terminology
 
 - Host: An environment from which Runners may be created, e.g. browser, CLI.

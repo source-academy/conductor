@@ -1,5 +1,6 @@
 node_modules/
 dist/
+conductor.tgz
 
 .yarn/*
 !.yarn/patches
