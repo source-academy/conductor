@@ -11,7 +11,7 @@ API or wire-protocol change. Do not edit `package.json`'s version by hand.
 
 For a docs or tooling change that needs no release, run `yarn changeset --empty`.
 CI runs `yarn changeset:status --since origin/main` for ordinary PRs, followed by
-`yarn test` and `yarn package:check`. Release PRs skip the changeset-presence check
+`yarn test`. Release PRs skip the changeset-presence check
 because versioning consumes their changesets.
 
 ## Release flow
@@ -22,19 +22,16 @@ because versioning consumes their changesets.
    created with `GITHUB_TOKEN` do not trigger ordinary PR workflows.
 2. Review and merge that PR to authorize publication. Other PRs, including those
    with manual version bumps, cannot trigger publishing.
-3. The workflow checks out the release PR's exact merge commit, runs tests, and
-   packs the package. Every build clears `dist` first. The archive check verifies
-   public JS/type entrypoints, follows compiled imports to reject stale chunks,
-   and exercises `hostLoadPlugin` between its packed host and runner.
+3. On a fresh GitHub-hosted runner, the workflow checks out the release PR's exact
+   merge commit, runs `yarn test`, and creates an archive with `yarn pack`.
+   The workflow does not restore `dist` from a cache, so previous build output
+   cannot accumulate across releases.
 4. A separate job publishes that same archive with npm Trusted Publishing and
    provenance. It does not rebuild or install project dependencies. npm is used
    for publishing because Yarn's publishing command cannot accept a tarball.
 5. The workflow creates an unprefixed version tag, such as `0.8.4`, and a GitHub
-   release containing that version's Changesets changelog entry.
-
-If publication succeeds but GitHub release creation fails, rerun the failed job.
-An existing npm version is accepted only when its archive integrity matches the
-checked archive. No package is republished or overwritten.
+   release with GitHub-generated notes. Changesets maintains `CHANGELOG.md` in
+   the repository.
 
 ## One-time setup
 

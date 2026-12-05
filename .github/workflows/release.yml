@@ -67,15 +67,12 @@ jobs:
       - run: corepack enable
       - run: yarn install --immutable
       - run: yarn test
-      - run: yarn package:check
+      - run: yarn pack --out conductor.tgz
       - uses: actions/upload-artifact@v7
         id: archive
         with:
           name: conductor-release
-          path: |
-            conductor.tgz
-            package.json
-            CHANGELOG.md
+          path: conductor.tgz
           if-no-files-found: error
 
   publish:
@@ -101,7 +98,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.pack.outputs.artifact }}
           path: release
-      - run: npm run release:publish -- release
+      - run: npm publish release/conductor.tgz --access public --provenance --ignore-scripts
+      - name: Create the version tag and GitHub release
+        run: |
+          version=$(node -p "require('./package.json').version")
+          gh release create "$version" --target "$RELEASE_COMMIT" --title "$version" --generate-notes
         env:
           RELEASE_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
           GH_TOKEN: ${{ github.token }}

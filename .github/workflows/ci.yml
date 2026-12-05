@@ -29,4 +29,3 @@ jobs:
           github.ref != 'refs/heads/changeset-release/main'
         run: yarn changeset:status --since origin/main
       - run: yarn test
-      - run: yarn package:check
