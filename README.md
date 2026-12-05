@@ -9,7 +9,7 @@ Source Academy standard communication interface for languages
 Add a changeset with `yarn changeset` for changes that need a release, or
 `yarn changeset --empty` for docs/tooling changes that do not. Versions and
 changelogs are prepared in a release PR. See [Releases](docs/releases.md) for
-the automated publishing flow and one-time setup.
+instructions on changesets and the release process.
 
 ## Terminology
 

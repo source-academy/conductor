@@ -1,55 +1,70 @@
-# Releases
+# Changesets and releases
 
-Changesets manages Conductor's version and changelog. The package remains public
-on npm; Yarn installs dependencies and builds the package.
+The Conductor repository uses the Changesets package to manage versioning and
+the changelog. A changeset is a Markdown file that describes a change and the
+type of release it needs.
 
-## Contributing
+## Add a changeset to your pull request
 
-Run `yarn changeset` for a releasable change and commit its generated file. Choose
-patch for a compatible fix, minor for a compatible addition, or major for a breaking
-API or wire-protocol change. Do not edit `package.json`'s version by hand.
+For a change that needs a release:
 
-For a docs or tooling change that needs no release, run `yarn changeset --empty`.
-CI runs `yarn changeset:status --since origin/main` for ordinary PRs, followed by
-`yarn test`. Release PRs skip the changeset-presence check
-because versioning consumes their changesets.
+1. Run `yarn changeset` from the repository root.
+2. Choose the release type for `@sourceacademy/conductor` from the table below.
+3. Describe the change from the package user's perspective. Explain what changed
+   and any action users need to take.
+4. Commit the generated file in `.changeset/` with your code.
+
+| Release type | Use it for |
+| --- | --- |
+| Patch | A bug fix that preserves compatibility. |
+| Minor | New functionality that preserves compatibility. |
+| Major | A change that breaks compatibility, including an API or wire-protocol change. |
+
+For example, a compatible error-handling fix could have this changeset:
+
+```markdown
+---
+"@sourceacademy/conductor": patch
+---
+
+Report evaluator errors without dropping pending output messages.
+```
+
+Write the summary for the changelog, rather than repeating your implementation
+details. Do not edit the version in `package.json` by hand.
+
+For documentation or tooling changes that need no release, run
+`yarn changeset --empty` and commit the generated file instead.
+
+## Check your pull request
+
+Run these commands before you request a review:
+
+```sh
+git fetch origin main
+yarn changeset:status --since origin/main
+yarn test
+```
+
+The status command checks that your pull request includes a changeset and shows
+the planned releases. If it reports a missing changeset, add one with
+`yarn changeset` or `yarn changeset --empty`, as appropriate. CI runs the same
+status check and tests for ordinary pull requests.
 
 ## Release flow
 
-1. A push to `main` with releasable changesets opens or updates the
-   `changeset-release/main` PR. It updates `package.json`, `CHANGELOG.md`, and the
-   lockfile together. The workflow dispatches CI for this branch because PRs
-   created with `GITHUB_TOKEN` do not trigger ordinary PR workflows.
-2. Review and merge that PR to authorize publication. Other PRs, including those
-   with manual version bumps, cannot trigger publishing.
-3. On a fresh GitHub-hosted runner, the workflow checks out the release PR's exact
-   merge commit, runs `yarn test`, and creates an archive with `yarn pack`.
-   The workflow does not restore `dist` from a cache, so previous build output
-   cannot accumulate across releases.
-4. A separate job publishes that same archive with npm Trusted Publishing and
-   provenance. It does not rebuild or install project dependencies. npm is used
-   for publishing because Yarn's publishing command cannot accept a tarball.
-5. The workflow creates an unprefixed version tag, such as `0.8.4`, and a GitHub
-   release with GitHub-generated notes. Changesets maintains `CHANGELOG.md` in
-   the repository.
+1. After a pull request with a releasable changeset merges into `main`, the
+   workflow opens or updates the `changeset-release/main` pull request.
+   Changesets updates the package version, changelog, and lockfile together.
+2. Review the release pull request and its CI results. Merge it when the release
+   is ready. Changesets removes the consumed changeset files, so this pull
+   request skips the changeset-presence check.
+3. The workflow tests and packs the exact merge commit on a fresh runner, then
+   publishes the package to npm with provenance. Only a merged release pull
+   request triggers publication.
+4. A separate job creates the version tag and GitHub release. Tags use the
+   version number without a prefix, such as `0.8.4`.
 
-## One-time setup
-
-- In GitHub's Actions settings, enable **Allow GitHub Actions to create and approve
-  pull requests**. The workflow needs contents/pull-request write access for the
-  version PR and Actions write access to dispatch its CI. Configure branch
-  protection to require the `validate` check if CI must block merges.
-- In the npm settings for `@sourceacademy/conductor`, add a GitHub Trusted
-  Publisher with organization `source-academy`, repository `conductor`, workflow
-  filename `release.yml`, and permission for direct `npm publish`. No environment
-  name or `NPM_TOKEN` is used. The publish job alone has `id-token: write`.
-
-Keep this PR in draft until the publisher settings are ready for the first release.
-The workflow does not publish this branch or change repository/npm settings.
-
-## Protocol migration coordination
-
-PR #74's manual `1.0.0` bump will not publish merely by merging. To release that
-migration as `1.0.0` through this process, replace its manual bump with a major
-changeset before merging, after this tooling is adopted. Keeping a manual
-`1.0.0` bump and later adding a patch changeset would release `1.0.1` instead.
+If GitHub release creation fails after publication, use **Re-run failed jobs**
+on the workflow run. This retries release creation without publishing the npm
+package again.
