@@ -1,4 +1,3 @@
-import { Constant } from "../../common/Constant";
 import type { ConductorError } from "../../common/errors";
 import { ConductorInternalError } from "../../common/errors/ConductorInternalError";
 import { importExternalPlugin, importExternalModule } from "../../common/util";
@@ -6,7 +5,7 @@ import { type IConduit, type IChannelQueue, ChannelQueue, makeRpc, checkIsPlugin
 import type { IHostFileRpc, IHostPluginRpc } from "../host";
 import type { IModulePlugin, ModuleClass } from "../module";
 import { InternalChannelName, InternalPluginId } from "../strings";
-import { RunnerStatus, ServiceMessageType, HelloServiceMessage, AbortServiceMessage, type EntryServiceMessage, type Chunk, type IChunkMessage, type IErrorMessage, type IIOMessage, type IResultMessage, type IServiceMessage, type IStatusMessage, } from "../types";
+import { RunnerStatus, ServiceMessageType, type Chunk, type IChunkMessage, type IIOMessage, type IRunnerOutputMessage, type IServiceMessage, type IStatusMessage, } from "../types";
 import { type EvaluatorClass, type IEvaluator, type IInterfacableEvaluator, type IRunnerPlugin } from "./types";
 
 @checkIsPluginClass
@@ -20,36 +19,19 @@ export class RunnerPlugin implements IRunnerPlugin {
     private readonly __chunkQueue: IChannelQueue<IChunkMessage>;
     private readonly __serviceChannel: IChannel<IServiceMessage>;
     private readonly __ioQueue: IChannelQueue<IIOMessage>;
-    private readonly __resultChannel: IChannel<IResultMessage>;
-    private readonly __errorChannel: IChannel<IErrorMessage>;
+    private readonly __outputChannel: IChannel<IRunnerOutputMessage>;
     private readonly __statusChannel: IChannel<IStatusMessage>;
     private readonly __pluginRpc: Remote<IHostPluginRpc>;
 
-    // @ts-expect-error TODO: figure proper way to typecheck this
-    private readonly __serviceHandlers = new Map<ServiceMessageType, (message: IServiceMessage) => void>([
-        [ServiceMessageType.HELLO, function helloServiceHandler(this: RunnerPlugin, message: HelloServiceMessage) {
-            if (message.data.version < Constant.PROTOCOL_MIN_VERSION) {
-                this.__serviceChannel.send(new AbortServiceMessage(Constant.PROTOCOL_MIN_VERSION));
-                console.error(`Host's protocol version (${message.data.version}) must be at least ${Constant.PROTOCOL_MIN_VERSION}`);
-            } else {
-                console.log(`Host is using protocol version ${message.data.version}`);
-            }
-        }],
-        [ServiceMessageType.ABORT, function abortServiceHandler(this: RunnerPlugin, message: AbortServiceMessage) {
-            console.error(`Host expects at least protocol version ${message.data.minVersion}, but we are on version ${Constant.PROTOCOL_VERSION}`);
-            this.__conduit.terminate();
-        }],
-        [ServiceMessageType.ENTRY, async function entryServiceHandler(this: RunnerPlugin, message: EntryServiceMessage) {
-            try {
-                await this.__evaluator.startEvaluator(message.data);
-            } catch (e) {
-                console.error("Evaluator error:", e);
-                // BasicEvaluator already sends RunnerStatus.ERROR; this is a safety net for
-                // evaluator subclasses that override startEvaluator without the same guarantee.
-                this.updateStatus(RunnerStatus.ERROR, true);
-            }
-        }]
-    ]);
+    private async __startEvaluator(entryPoint: string): Promise<void> {
+        try {
+            await this.__evaluator.startEvaluator(entryPoint);
+        } catch (error) {
+            if (this.__conduit.state === "failed" || this.__conduit.state === "closed") return;
+            console.error("Evaluator error:", error);
+            this.updateStatus(RunnerStatus.ERROR, true);
+        }
+    }
 
     requestFile(fileName: string): Promise<string | undefined> {
         return this.__fileRpc.requestFile(fileName);
@@ -60,9 +42,7 @@ export class RunnerPlugin implements IRunnerPlugin {
     }
 
     async requestInput(prompt?: string): Promise<string> {
-        // Always notify the host that input is being requested, even with no prompt text -
-        // otherwise the runner blocks with no signal at all reaching the host.
-        this.__ioQueue.send({ message: prompt ?? "", kind: "inputRequest" });
+        this.__outputChannel.send({ message: prompt ?? "", kind: "inputRequest" });
         const { message } = await this.__ioQueue.receive();
         return message;
     }
@@ -72,27 +52,22 @@ export class RunnerPlugin implements IRunnerPlugin {
         return out?.message;
     }
 
-    /**
-     * Counts sendOutput/sendResult/sendError calls, stamped onto the next status update as
-     * sentCount (see IStatusMessage) so the host can wait for its own received count to catch up
-     * before treating a terminal STOPPED/ERROR as safe to act on — output/result/error each ride
-     * their own MessagePort with no cross-channel ordering guarantee relative to STATUS.
-     */
+    // Status has its own port, so hosts still need a delivery watermark.
     private __sentCount: number = 0;
 
     sendOutput(message: string): void {
+        this.__outputChannel.send({ kind: "output", message });
         this.__sentCount++;
-        this.__ioQueue.send({ message });
     }
 
     sendResult(result: any): void {
+        this.__outputChannel.send({ kind: "result", result });
         this.__sentCount++;
-        this.__resultChannel.send({ result });
     }
 
     sendError(error: ConductorError): void {
+        this.__outputChannel.send({ kind: "error", error });
         this.__sentCount++;
-        this.__errorChannel.send({ error });
     }
 
     updateStatus(status: RunnerStatus, isActive: boolean): void {
@@ -134,10 +109,10 @@ export class RunnerPlugin implements IRunnerPlugin {
         return this.registerModule(moduleClass);
     }
 
-    static readonly channelAttach = [InternalChannelName.FILE, InternalChannelName.CHUNK, InternalChannelName.SERVICE, InternalChannelName.STANDARD_IO, InternalChannelName.RESULT, InternalChannelName.ERROR, InternalChannelName.STATUS, InternalChannelName.PLUGIN];
+    static readonly channelAttach = [InternalChannelName.FILE, InternalChannelName.CHUNK, InternalChannelName.SERVICE, InternalChannelName.STANDARD_IO, InternalChannelName.STATUS, InternalChannelName.PLUGIN];
     constructor(
         conduit: IConduit,
-        [fileChannel, chunkChannel, serviceChannel, ioChannel, resultChannel, errorChannel, statusChannel, pluginChannel]: IChannel<any>[],
+        [fileChannel, chunkChannel, serviceChannel, ioChannel, statusChannel, pluginChannel]: IChannel<any>[],
         evaluatorClass: EvaluatorClass
     ) {
         this.__conduit = conduit;
@@ -145,17 +120,14 @@ export class RunnerPlugin implements IRunnerPlugin {
         this.__chunkQueue = new ChannelQueue(chunkChannel);
         this.__serviceChannel = serviceChannel;
         this.__ioQueue = new ChannelQueue(ioChannel);
-        this.__resultChannel = resultChannel;
-        this.__errorChannel = errorChannel;
+        this.__outputChannel = ioChannel;
         this.__statusChannel = statusChannel;
         this.__pluginRpc = makeRpc<{}, IHostPluginRpc>(pluginChannel, {});
 
-        this.__serviceChannel.send(new HelloServiceMessage());
-        this.__serviceChannel.subscribe(message => {
-            this.__serviceHandlers.get(message.type)?.call(this, message);
-        });
-
         this.__evaluator = new evaluatorClass(this);
         this.__isCompatibleWithModules = (this.__evaluator as IInterfacableEvaluator).hasDataInterface ?? false;
+        this.__serviceChannel.subscribe(message => {
+            if (message.type === ServiceMessageType.ENTRY) void this.__startEvaluator(message.data);
+        });
     }
 }

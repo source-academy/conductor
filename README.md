@@ -74,11 +74,72 @@ Consult [`language-directory` repository](https://github.com/source-academy/lang
 ### Sending messages
 To send messages between the runner and host, use these methods:
 
-- `sendResult(result: string)` — sends evaluation results as a string over the `__result` channel.
-- `sendError(error: ConductorError)` — sends errors over the `__error` channel.
-- `sendOutput(message: string)` — sends standard output/log messages over the `__stdio` channel.
+- `sendResult(result: any)` — sends an evaluation result, including `undefined`.
+- `sendError(error: ConductorError)` — sends an error.
+- `sendOutput(message: string)` — sends standard output/log messages.
 
 These methods are available on the relevant runner plugin classes. Call the messaging methods on the plugin instance you receive in your evaluator or plugin code.
+
+All three methods use the same `__stdio` channel and MessagePort. Each message has an
+`IRunnerOutputMessage` envelope with a `kind` of `output`, `error`, or `result`.
+The host dispatches these to `receiveOutput`, `receiveError`, and `receiveResult` in send order.
+Input requests use the same channel with `kind: "inputRequest"`, so a prompt follows earlier
+output. Replies from `sendInput` retain the `{ message: string }` payload.
+
+#### Protocol 1 migration
+
+Upgrade and rebuild both the host and evaluator bundles together. Protocol 1 no longer uses
+the separate `__error` and `__result` channels and requires explicit message kinds on
+runner-to-host `__stdio` traffic. The public send/receive methods are unchanged; custom
+plugins that subscribe to these internal channels must use `__stdio` and dispatch by `kind`.
+Protocol 0 peers are rejected by the connection handshake described below.
+
+Status updates still use `__status`, which can arrive before earlier output. Keep using
+`sentCount` to wait for delivery before closing a runner. It counts output, error, and result
+messages, including an `undefined` result, but excludes input requests.
+
+### Connection readiness and failures
+
+Every `Conduit` begins its protocol handshake during construction, including connections
+used only for autocomplete. Both peers advertise their version and minimum supported
+version in HELLO; each checks compatibility in both directions. Application messages,
+including constructor RPCs and ENTRY, are held until compatibility is confirmed.
+
+Await `conduit.ready` in the host's asynchronous connection factory before caching or
+returning a prepared connection:
+
+```ts
+const conduit = new Conduit(worker, true, {handshakeTimeoutMs: 30_000});
+try {
+    const host = conduit.registerPlugin(MyHostPlugin);
+    await conduit.ready;
+    return {conduit, host};
+} catch (error) {
+    conduit.terminate();
+    throw error;
+}
+```
+
+`ready` confirms framework compatibility; it does not wait for optional plugins,
+autocomplete initialization, or an evaluation to finish. `startEvaluator(entryPoint)`
+still sends the initial filename through ENTRY and returns `void`. It is not needed
+to check compatibility. Eager sends keep postMessage's snapshot and transfer semantics;
+more than 1,024 queued operations fail the handshake instead of buffering indefinitely.
+
+Startup failure rejects `ready` with a `ConductorConnectionError` from `conductor/common`.
+Its `code` distinguishes `CONDUCTOR_PROTOCOL_MISMATCH`, `CONDUCTOR_INVALID_HANDSHAKE`,
+`CONDUCTOR_HANDSHAKE_TIMEOUT`, `CONDUCTOR_HANDSHAKE_BUFFER_LIMIT`,
+`CONDUCTOR_TRANSPORT_ERROR`, and `CONDUCTOR_CONNECTION_CLOSED`. `details` contains
+`localRole`, `localVersion`, and `localMinVersion`, plus `remoteVersion` and
+`remoteMinVersion` when known. The default timeout is 30 seconds and is configurable
+through the third constructor argument.
+
+After `ready` resolves, fatal failures are reported through `onConnectionError` before
+termination; `BasicHostPlugin` forwards them to its existing `receiveError` callback.
+Hosts without that plugin should subscribe directly, including while a prepared
+connection is cached. A failure closes Conductor's channels, rejects pending RPC/input
+waits, and terminates the link when supported. The frontend owns Worker creation,
+blob URL disposal, actionable error display, and eviction of failed prepared connections.
 
 ### Updating status
 Evaluators should send status updates through the runner plugin to indicate changes to the program lifecycle.
@@ -175,12 +236,9 @@ load other Plugins as needed, as well as to communicate between Plugins.
 
 ## Message Channels
 
-The host (i.e., the frontend REPL) formats messages differently depending on the channel:
-- Errors (from `__error`) appear in red. Used to send error messages.
-- Output (from `__stdio`) appear in orange. Used to send IO messages (e.g. display calls).
-- Results (from `__result`) appear in the default color. Used to display program return results.
-
-If you are implementing your own `RunnerPlugin` (or similar plugin), you should use the `__result`, `__error`, and `__stdio` channels for results, errors, and output respectively to ensure compatibility with the host and consistent REPL formatting.
+The host formats `__stdio` messages by their `kind`: errors appear in red, output in
+orange, and results in the default color. Custom runner plugins must send tagged
+`IRunnerOutputMessage` envelopes on that channel; `__error` and `__result` are obsolete.
 
 
 ## Status Channels

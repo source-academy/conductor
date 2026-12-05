@@ -1,9 +1,8 @@
-import { Constant } from "../../common/Constant";
 import type { ConductorError } from "../../common/errors";
 import { importExternalPlugin } from "../../common/util";
 import { checkIsPluginClass, type PluginClass, makeRpc, type IChannel, type IConduit, type IPlugin } from "../../conduit";
 import { InternalPluginId, InternalChannelName } from "../strings";
-import { type IChunkMessage, type IServiceMessage, RunnerStatus, ServiceMessageType, HelloServiceMessage, AbortServiceMessage, EntryServiceMessage, type Chunk, type IErrorMessage, type IResultMessage, type IStatusMessage, type IIOMessage } from "../types";
+import { type IChunkMessage, type IServiceMessage, RunnerStatus, EntryServiceMessage, type Chunk, type IRunnerOutputMessage, type IStatusMessage, type IIOMessage } from "../types";
 import type { IHostFileRpc, IHostPlugin, IHostPluginRpc } from "./types";
 
 @checkIsPluginClass
@@ -14,26 +13,11 @@ export abstract class BasicHostPlugin implements IHostPlugin {
     private readonly __chunkChannel: IChannel<IChunkMessage>;
     private readonly __serviceChannel: IChannel<IServiceMessage>;
     private readonly __ioChannel: IChannel<IIOMessage>;
+    private readonly __unsubscribeErrors: () => void;
 
     private readonly __status = new Map<RunnerStatus, boolean>();
 
     private __chunkCount: number = 0;
-
-    // @ts-expect-error TODO: figure proper way to typecheck this
-    private readonly __serviceHandlers = new Map<ServiceMessageType, (message: IServiceMessage) => void>([
-        [ServiceMessageType.HELLO, function helloServiceHandler(this: BasicHostPlugin, message: HelloServiceMessage) {
-            if (message.data.version < Constant.PROTOCOL_MIN_VERSION) {
-                this.__serviceChannel.send(new AbortServiceMessage(Constant.PROTOCOL_MIN_VERSION));
-                console.error(`Runner's protocol version (${message.data.version}) must be at least ${Constant.PROTOCOL_MIN_VERSION}`);
-            } else {
-                console.log(`Runner is using protocol version ${message.data.version}`);
-            }
-        }],
-        [ServiceMessageType.ABORT, function abortServiceHandler(this: BasicHostPlugin, message: AbortServiceMessage) {
-            console.error(`Runner expects at least protocol version ${message.data.minVersion}, but we are on version ${Constant.PROTOCOL_VERSION}`);
-            this.__conduit.terminate();
-        }]
-    ]);
 
     abstract requestFile(fileName: string): Promise<string | undefined>;
 
@@ -67,6 +51,28 @@ export abstract class BasicHostPlugin implements IHostPlugin {
 
     receiveResult?(result: any): void;
 
+    destroy(): void {
+        this.__unsubscribeErrors();
+    }
+
+    private __receiveOutput(message: IRunnerOutputMessage): void {
+        switch (message.kind) {
+            case "output":
+                this.receiveOutput?.(message.message);
+                break;
+            case "error":
+                this.receiveError?.(message.error);
+                break;
+            case "result":
+                this.receiveResult?.(message.result);
+                break;
+            case "inputRequest":
+                if (this.receiveInputRequest) this.receiveInputRequest(message.message);
+                else this.receiveOutput?.(message.message);
+                break;
+        }
+    }
+
     registerPlugin<Arg extends any[], T extends IPlugin>(pluginClass: PluginClass<Arg, T>, ...arg: Arg): NoInfer<T> {
         return this.__conduit.registerPlugin(pluginClass, ...arg);
     }
@@ -80,9 +86,10 @@ export abstract class BasicHostPlugin implements IHostPlugin {
         return this.registerPlugin(pluginClass as any, ...arg);
     }
 
-    static readonly channelAttach = [InternalChannelName.FILE, InternalChannelName.CHUNK, InternalChannelName.SERVICE, InternalChannelName.STANDARD_IO, InternalChannelName.ERROR, InternalChannelName.STATUS, InternalChannelName.PLUGIN, InternalChannelName.RESULT];
-    constructor(conduit: IConduit, [fileChannel, chunkChannel, serviceChannel, ioChannel, errorChannel, statusChannel, pluginChannel, resultChannel]: IChannel<any>[]) {
+    static readonly channelAttach = [InternalChannelName.FILE, InternalChannelName.CHUNK, InternalChannelName.SERVICE, InternalChannelName.STANDARD_IO, InternalChannelName.STATUS, InternalChannelName.PLUGIN];
+    constructor(conduit: IConduit, [fileChannel, chunkChannel, serviceChannel, ioChannel, statusChannel, pluginChannel]: IChannel<any>[]) {
         this.__conduit = conduit;
+        this.__unsubscribeErrors = conduit.onConnectionError(error => this.receiveError?.(error));
 
         makeRpc<IHostFileRpc, {}>(fileChannel, {
             requestFile: this.requestFile.bind(this)
@@ -92,17 +99,7 @@ export abstract class BasicHostPlugin implements IHostPlugin {
         this.__serviceChannel = serviceChannel;
 
         this.__ioChannel = ioChannel;
-        ioChannel.subscribe((ioMessage: IIOMessage) => {
-            // Fall back to receiveOutput for hosts that don't implement receiveInputRequest, so
-            // the prompt is still surfaced somewhere instead of being silently dropped.
-            if (ioMessage.kind === "inputRequest" && this.receiveInputRequest) {
-                this.receiveInputRequest(ioMessage.message);
-            } else {
-                this.receiveOutput?.(ioMessage.message);
-            }
-        });
-
-        errorChannel.subscribe((errorMessage: IErrorMessage) => this.receiveError?.(errorMessage.error));
+        ioChannel.subscribe((message: IRunnerOutputMessage) => this.__receiveOutput(message));
 
         statusChannel.subscribe((statusMessage: IStatusMessage) => {
             const {status, isActive, sentCount} = statusMessage;
@@ -110,16 +107,10 @@ export abstract class BasicHostPlugin implements IHostPlugin {
             this.receiveStatusUpdate?.(status, isActive, sentCount);
         });
 
-        resultChannel?.subscribe((resultMessage: IResultMessage) => this.receiveResult?.(resultMessage.result));
-
         makeRpc<IHostPluginRpc, {}>(pluginChannel, {
             requestLoadPlugin: this.requestLoadPlugin.bind(this),
             queryPluginResolutions: this.queryPluginResolutions.bind(this)
         });
 
-        this.__serviceChannel.send(new HelloServiceMessage());
-        this.__serviceChannel.subscribe(message => {
-            this.__serviceHandlers.get(message.type)?.call(this, message);
-        });
     }
 }
