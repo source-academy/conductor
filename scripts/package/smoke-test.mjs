@@ -1,3 +1,5 @@
+// This test sends a hostLoadPlugin request through the archive's host and runner to find RPC errors.
+
 import assert from "node:assert/strict";
 import { MessageChannel } from "node:worker_threads";
 

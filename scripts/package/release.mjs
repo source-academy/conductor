@@ -1,3 +1,6 @@
+// These functions get release notes and compare archive hashes and version tags.
+// These checks prevent retries with different contents after publication.
+
 import assert from "node:assert/strict";
 
 export function releaseNotes(changelog, version) {

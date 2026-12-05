@@ -1,3 +1,6 @@
+// This script uses npm to publish the tested archive because Yarn cannot publish an archive file.
+// It also creates the GitHub release when no release exists.
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

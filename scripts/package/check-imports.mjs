@@ -1,3 +1,5 @@
+// This check follows relative imports to find missing files and chunks that no entry point uses.
+
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";

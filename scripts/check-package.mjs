@@ -1,3 +1,5 @@
+// This script tests the archive because its contents can differ from the local build output.
+
 import assert from "node:assert/strict";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
