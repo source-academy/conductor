@@ -1,4 +1,6 @@
 export { ConductorError } from "./ConductorError";
+export { ConductorConnectionError } from "./ConductorConnectionError";
+export type { ConnectionErrorCode, ConnectionErrorDetails } from "./ConductorConnectionError";
 export { ConductorInternalError } from "./ConductorInternalError";
 export { ErrorType } from "./ErrorType";
 export { EvaluatorCallbackError } from "./EvaluatorCallbackError";

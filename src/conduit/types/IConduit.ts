@@ -1,7 +1,12 @@
 import type { IPlugin } from "./IPlugin";
 import type { PluginClass } from "./PluginClass";
+import type { ConductorConnectionError } from "../../common/errors/ConductorConnectionError";
+import type { ConnectionState } from "./ConnectionOptions";
 
 export interface IConduit {
+    readonly ready: Promise<void>;
+    readonly state: ConnectionState;
+    onConnectionError(listener: (error: ConductorConnectionError) => void): () => void;
     /**
      * Register a plugin with the conduit.
      * @param pluginClass The plugin to be registered.

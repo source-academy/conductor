@@ -6,6 +6,7 @@ export type { IChunkMessage } from "./IChunkMessage";
 export type { IErrorMessage } from "./IErrorMessage";
 export type { IIOMessage } from "./IIOMessage";
 export type { IResultMessage } from "./IResultMessage";
+export type { IRunnerOutputMessage } from "./IRunnerOutputMessage";
 export type { IServiceMessage } from "./IServiceMessage";
 export type { IStatusMessage } from "./IStatusMessage";
 export { RunnerStatus } from "./RunnerStatus";
