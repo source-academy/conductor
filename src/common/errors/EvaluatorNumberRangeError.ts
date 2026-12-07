@@ -1,17 +1,16 @@
 import { EvaluatorParameterTypeError } from "./EvaluatorParameterTypeError";
 
-export interface NumberRangeOptions {
-    /** Minimum allowable value (inclusive). Omit to not perform a minimum check. Ignored if `minExclusive` is set. */
-    min?: number;
-    /** Maximum allowable value (inclusive). Omit to not perform a maximum check. Ignored if `maxExclusive` is set. */
-    max?: number;
-    /** Minimum allowable value (exclusive) - rejects `value === minExclusive`. Takes precedence over `min` if both are set. */
-    minExclusive?: number;
-    /** Maximum allowable value (exclusive) - rejects `value === maxExclusive`. Takes precedence over `max` if both are set. */
-    maxExclusive?: number;
+/** Use at most one of the inclusive and exclusive bounds on each side. */
+export type NumberRangeOptions = (
+    | { min?: number; minExclusive?: never }
+    | { min?: never; minExclusive: number }
+) & (
+    | { max?: number; maxExclusive?: never }
+    | { max?: never; maxExclusive: number }
+) & {
     /** `true` by default. Set to `false` to allow non-integer values. */
     integer?: boolean;
-}
+};
 
 function describeNumberRange(options: NumberRangeOptions | string): string {
     if (typeof options === "string") return options;

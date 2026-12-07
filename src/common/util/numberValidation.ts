@@ -3,8 +3,8 @@ import type { NumberRangeOptions } from "../errors/EvaluatorNumberRangeError";
 
 /**
  * Checks whether `value` is a number within the given range and integer constraint.
- * `min`/`max` are inclusive unless `minExclusive`/`maxExclusive` are set. `integer` is `true`
- * by default; set to `false` to allow non-integer values.
+ * Use `min` or `minExclusive` for the lower bound, and `max` or `maxExclusive` for the upper
+ * bound. `integer` is `true` by default; set it to `false` to allow non-integer values.
  */
 export function isNumberWithinRange(value: unknown, options?: NumberRangeOptions): value is number;
 /** @deprecated Pass a {@link NumberRangeOptions} object instead - this positional form only exists for callers written before that option existed. */
