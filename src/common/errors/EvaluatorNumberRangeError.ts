@@ -1,21 +1,30 @@
 import { EvaluatorParameterTypeError } from "./EvaluatorParameterTypeError";
 
-export interface NumberRangeOptions {
-    /** Minimum allowable value (inclusive). Omit to not perform a minimum check. */
-    min?: number;
-    /** Maximum allowable value (inclusive). Omit to not perform a maximum check. */
-    max?: number;
+/** Use at most one of the inclusive and exclusive bounds on each side. */
+export type NumberRangeOptions = (
+    | { min?: number; minExclusive?: never }
+    | { min?: never; minExclusive: number }
+) & (
+    | { max?: number; maxExclusive?: never }
+    | { max?: never; maxExclusive: number }
+) & {
     /** `true` by default. Set to `false` to allow non-integer values. */
     integer?: boolean;
-}
+};
 
 function describeNumberRange(options: NumberRangeOptions | string): string {
     if (typeof options === "string") return options;
-    const { min, max, integer = true } = options;
+    const { min, max, minExclusive, maxExclusive, integer = true } = options;
     const type = integer ? "integer" : "number";
-    if (min !== undefined && max !== undefined) return `${type} ∈ [${min}, ${max}]`;
-    if (min !== undefined) return `${type} ≥ ${min}`;
-    if (max !== undefined) return `${type} ≤ ${max}`;
+    const lo = minExclusive ?? min;
+    const hi = maxExclusive ?? max;
+    if (lo !== undefined && hi !== undefined) {
+        const open = minExclusive !== undefined ? "(" : "[";
+        const close = maxExclusive !== undefined ? ")" : "]";
+        return `${type} ∈ ${open}${lo}, ${hi}${close}`;
+    }
+    if (lo !== undefined) return `${type} ${minExclusive !== undefined ? ">" : "≥"} ${lo}`;
+    if (hi !== undefined) return `${type} ${maxExclusive !== undefined ? "<" : "≤"} ${hi}`;
     return type;
 }
 
