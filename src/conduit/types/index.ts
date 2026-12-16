@@ -6,3 +6,4 @@ export type { ILink } from "./ILink";
 export type { IPlugin } from "./IPlugin";
 export type { PluginClass } from "./PluginClass";
 export type { Subscriber } from "./Subscriber";
+export type { ConnectionOptions, ConnectionState } from "./ConnectionOptions";

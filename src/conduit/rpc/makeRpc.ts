@@ -2,7 +2,13 @@ import type { IChannel } from "../types";
 import { RpcCallMessage, RpcErrorMessage, RpcMessageType, RpcReturnMessage, type IRpcMessage, type Remote } from "./types";
 
 export function makeRpc<ISelf, IOther>(channel: IChannel<IRpcMessage>, self: ISelf): Remote<IOther> {
-    const waiting: [Function, Function][] = [];
+    const waiting = new Map<number, [Function, Function]>();
+    let closedReason: Error | undefined;
+    channel.onClose?.(reason => {
+        closedReason = reason;
+        for (const [, reject] of waiting.values()) reject(reason);
+        waiting.clear();
+    });
     let invocations = 0;
     const otherCallbacks: Partial<Record<keyof IOther, (...args: any) => Promise<any>>> = {};
 
@@ -14,24 +20,24 @@ export function makeRpc<ISelf, IOther>(channel: IChannel<IRpcMessage>, self: ISe
                     try {
                         // @ts-expect-error
                         const res = await self[fn as keyof ISelf](...args);
-                        if (invokeId > 0) channel.send(new RpcReturnMessage(invokeId, res));
+                        if (invokeId > 0 && !closedReason) channel.send(new RpcReturnMessage(invokeId, res));
                     } catch (err) {
-                        if (invokeId > 0) channel.send(new RpcErrorMessage(invokeId, err));
+                        if (invokeId > 0 && !closedReason) channel.send(new RpcErrorMessage(invokeId, err));
                     }
                     break;
                 }
             case RpcMessageType.RETURN:
                 {
                     const {invokeId, res} = (rpcMessage as RpcReturnMessage).data;
-                    waiting[invokeId]?.[0]?.(res);
-                    delete waiting[invokeId];
+                    waiting.get(invokeId)?.[0](res);
+                    waiting.delete(invokeId);
                     break;
                 }
             case RpcMessageType.RETURN_ERR:
                 {
                     const {invokeId, err} = (rpcMessage as RpcErrorMessage).data;
-                    waiting[invokeId]?.[1]?.(err);
-                    delete waiting[invokeId];
+                    waiting.get(invokeId)?.[1](err);
+                    waiting.delete(invokeId);
                     break;
                 }
         }
@@ -47,10 +53,17 @@ export function makeRpc<ISelf, IOther>(channel: IChannel<IRpcMessage>, self: ISe
                 }
                 : (...args: any[]) => {
                     const invokeId = ++invocations;
-                    channel.send(new RpcCallMessage(p, args, invokeId));
-                    return new Promise((resolve, reject) => {
-                        waiting[invokeId] = [resolve, reject];
+                    const result = new Promise((resolve, reject) => {
+                        if (closedReason) { reject(closedReason); return; }
+                        waiting.set(invokeId, [resolve, reject]);
+                        try {
+                            channel.send(new RpcCallMessage(p, args, invokeId));
+                        } catch (error) {
+                            waiting.delete(invokeId);
+                            reject(error);
+                        }
                     });
+                    return result;
                 }
             Reflect.set(target, p, newCallback, receiver);
             return newCallback;

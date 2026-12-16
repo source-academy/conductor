@@ -26,5 +26,8 @@ export interface IChannel<T> {
     /**
      * Closes the channel, and frees any held resources.
      */
-    close(): void;
+    close(reason?: Error): void;
+
+    /** Observe closure, including a connection failure, to release pending requests. */
+    onClose?(listener: (reason: Error) => void): () => void;
 }
