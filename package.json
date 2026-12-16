@@ -45,6 +45,9 @@
     }
   },
   "scripts": {
+    "changeset": "changeset",
+    "changeset:status": "changeset status",
+    "version-packages": "changeset version && yarn install",
     "build": "rollup -c",
     "prepare": "yarn build",
     "prepack": "yarn build",
@@ -64,6 +67,7 @@
   },
   "homepage": "https://github.com/source-academy/conductor#readme",
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@rollup/plugin-node-resolve": "^16.0.0",
     "@rollup/plugin-terser": "^0.4.4",
     "@rollup/plugin-typescript": "^12.1.2",
