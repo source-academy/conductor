@@ -6,40 +6,33 @@ export abstract class BasicEvaluator implements IEvaluator {
     readonly conductor: IRunnerPlugin;
 
     /**
-     * Outstanding units of async work an evaluator has told us about via beginPendingWork() and
-     * not yet matched with endPendingWork() - e.g. a scheduled real-time callback (Python's
-     * set_timeout) that may still run well after evaluateChunk()'s own promise has resolved.
-     * RunnerStatus.STOPPED is withheld while this is nonzero, since "STOPPED" means "the
-     * environment is no longer valid" (see RunnerStatus's own doc comment) - sending it while an
-     * evaluator itself knows more of its own code may still run is a lie the host has no way to
-     * detect, and it terminates the runner (host-side convention, e.g. Source Academy's frontend)
-     * out from under that still-pending work.
+     * Outstanding units of async work the evaluator has announced with beginPendingWork() and not yet matched with
+     * endPendingWork(), e.g. a scheduled real-time callback (Python's set_timeout) that may run well after
+     * evaluateChunk()'s promise has resolved. RunnerStatus.STOPPED is withheld while this is nonzero: "STOPPED" means
+     * "the environment is no longer valid" (see RunnerStatus), and sending it while more of the evaluator's code may
+     * still run would be false, and would make a host that terminates the runner on STOPPED (e.g. Source Academy's
+     * frontend) kill the pending work.
      */
     private pendingWork = 0;
     private onPendingWorkSettled: (() => void) | null = null;
 
     /**
-     * Registers one unit of outstanding async work, deferring RunnerStatus.STOPPED until a
-     * matching endPendingWork() call (or more precisely, until every such call this evaluator has
-     * made is matched - nesting/rescheduling is fine either way round: a callback that begins new
-     * pending work *before* matching its own, or one that matches its own first and only then
-     * begins the next (e.g. a timeout rescheduling itself from inside its fired callback), both
-     * keep STOPPED withheld correctly - see the re-checking loop in startEvaluator, which is what
-     * actually makes the latter ordering safe despite the count briefly touching zero).
+     * Registers one unit of outstanding async work, deferring RunnerStatus.STOPPED until every such call this evaluator
+     * has made is matched by endPendingWork(). Nesting and rescheduling both work: a callback may begin new pending
+     * work before matching its own, or match its own and then begin the next (e.g. a timeout rescheduling itself from
+     * its fired callback). The re-checking loop in startEvaluator is what makes the latter safe, although the count
+     * briefly touches zero.
      *
-     * Public (not just usable by the evaluator itself, as set_timeout is): a module can have
-     * exactly the same shape of problem - pix_n_flix's install_filter kicks off a continuous
-     * per-frame video pipeline that, like a scheduled timeout, may still be running well after the
-     * top-level program's own synchronous code has finished. A module reaches its evaluator via
-     * the same IInterfacableEvaluator reference passed into its constructor - see
-     * source-academy/conductor#59.
+     * Public, not just for the evaluator itself (as set_timeout uses it): a module can have the same problem, e.g.
+     * pix_n_flix's install_filter starts a continuous per-frame video pipeline that may still run after the program's
+     * synchronous code has finished. A module reaches its evaluator through the IInterfacableEvaluator reference passed
+     * to its constructor.
      */
     beginPendingWork(): void {
         this.pendingWork++;
     }
 
-    /** Matches a prior beginPendingWork() call. See its doc comment for nesting semantics - public
-     * for the same reason beginPendingWork() is. */
+    /** Matches a prior beginPendingWork() call (see there for nesting). Public for the same reason. */
     endPendingWork(): void {
         if (this.pendingWork === 0) {
             throw new ConductorInternalError("endPendingWork() called without a matching beginPendingWork()");
@@ -51,9 +44,10 @@ export abstract class BasicEvaluator implements IEvaluator {
         }
     }
 
-    /** Resolves the next time pendingWork returns to 0 (or immediately, if already 0 right now) -
-     * a single edge, not a guarantee it's still 0 by the time the caller wakes up and checks again
-     * (see startEvaluator's re-checking loop, which is what actually closes that gap). */
+    /**
+     * Resolves the next time pendingWork is 0 (at once if it is now): a single edge, not a guarantee it is still 0
+     * when the caller checks again (startEvaluator's re-checking loop closes that gap).
+     */
     private nextPendingWorkSettled(): Promise<void> {
         if (this.pendingWork === 0) return Promise.resolve();
         return new Promise(resolve => {
@@ -73,19 +67,15 @@ export abstract class BasicEvaluator implements IEvaluator {
         }
         await this.awaitPendingWorkSettled();
 
-        // The entrypoint file is only the first chunk. A host that wants a persistent REPL
-        // session (e.g. so a later chunk can see an earlier chunk's declarations) keeps this
-        // Worker alive after the file finishes and posts further chunks via IHostPlugin.sendChunk
-        // - requestChunk() below is what actually receives them. A host that instead wants a
-        // classic one-shot run simply never calls sendChunk() and tears the Worker down itself
-        // (e.g. Terminate()); there is no separate "give up the session" protocol message, since
-        // killing the Worker already accomplishes that unconditionally.
+        // The entrypoint file is only the first chunk. A host that wants a persistent REPL session (so a later chunk
+        // sees an earlier chunk's declarations) keeps this Worker alive and posts further chunks via
+        // IHostPlugin.sendChunk, which requestChunk() below receives. A host that wants a one-shot run never calls
+        // sendChunk() and terminates the Worker itself; there is no "give up the session" message, since killing the
+        // Worker does that.
         //
-        // A chunk that throws does not end the loop or reach RunnerStatus.STOPPED - a single bad
-        // REPL line (e.g. a typo) must not destroy previously-declared state. evaluateChunk
-        // implementations are expected to catch and report their own errors (e.g. via
-        // conductor.sendError) and resolve normally; the catch below is a safety net for ones
-        // that don't.
+        // A chunk that throws does not end the loop or reach RunnerStatus.STOPPED: one bad REPL line (a typo) must not
+        // destroy earlier declarations. evaluateChunk implementations are expected to catch and report their own errors
+        // (e.g. via conductor.sendError) and resolve normally; the catch below is a safety net for those that do not.
         for (;;) {
             this.conductor.updateStatus(RunnerStatus.EVAL_READY, true);
             const chunk = await this.conductor.requestChunk();
@@ -101,14 +91,12 @@ export abstract class BasicEvaluator implements IEvaluator {
     }
 
     /**
-     * Waits until pendingWork has settled back to 0 (e.g. a chunk's set_timeout callbacks have
-     * all fired) before startEvaluator moves on - once after the initial file, then again after
-     * every chunk the loop below evaluates.
+     * Waits until pendingWork has settled back to 0 (e.g. a chunk's set_timeout callbacks have all fired) before
+     * startEvaluator moves on: after the initial file, and after every chunk of the loop below.
      *
-     * A settled wait only proves pendingWork *touched* 0 at some past instant - a callback that
-     * matches its own pending work and then immediately begins the next unit (e.g. rescheduling
-     * itself) can slip a new beginPendingWork() in before this ever wakes up and looks again, so
-     * re-check rather than trust a single wait.
+     * One settled wait proves only that pendingWork touched 0 at some past instant: a callback that matches its own
+     * work and at once begins the next (e.g. rescheduling itself) can call beginPendingWork() before this wakes up, so
+     * it re-checks.
      */
     private async awaitPendingWorkSettled(): Promise<void> {
         while (this.pendingWork > 0) {
