@@ -18,10 +18,10 @@ export abstract class BasicEvaluator implements IEvaluator {
 
     /**
      * Registers one unit of outstanding async work, deferring RunnerStatus.STOPPED until every such call this evaluator
-     * has made is matched by endPendingWork(). Nesting and rescheduling both work: a callback may begin new pending work
-     * before matching its own, or match its own and then begin the next (e.g. a timeout rescheduling itself from its
-     * fired callback). The re-checking loop in startEvaluator is what makes the latter safe, although the count briefly
-     * touches zero.
+     * has made is matched by endPendingWork(). Nesting and rescheduling both work: a callback may begin new pending
+     * work before matching its own, or match its own and then begin the next (e.g. a timeout rescheduling itself from
+     * its fired callback). The re-checking loop in startEvaluator is what makes the latter safe, although the count
+     * briefly touches zero.
      *
      * Public, not just for the evaluator itself (as set_timeout uses it): a module can have the same problem, e.g.
      * pix_n_flix's install_filter starts a continuous per-frame video pipeline that may still run after the program's
@@ -44,8 +44,10 @@ export abstract class BasicEvaluator implements IEvaluator {
         }
     }
 
-    /** Resolves the next time pendingWork is 0 (at once if it is now): a single edge, not a guarantee it is still 0 when
-     * the caller checks again (startEvaluator's re-checking loop closes that gap). */
+    /**
+     * Resolves the next time pendingWork is 0 (at once if it is now): a single edge, not a guarantee it is still 0
+     * when the caller checks again (startEvaluator's re-checking loop closes that gap).
+     */
     private nextPendingWorkSettled(): Promise<void> {
         if (this.pendingWork === 0) return Promise.resolve();
         return new Promise(resolve => {
@@ -65,10 +67,11 @@ export abstract class BasicEvaluator implements IEvaluator {
         }
         await this.awaitPendingWorkSettled();
 
-        // The entrypoint file is only the first chunk. A host that wants a persistent REPL session (so a later chunk sees
-        // an earlier chunk's declarations) keeps this Worker alive and posts further chunks via IHostPlugin.sendChunk,
-        // which requestChunk() below receives. A host that wants a one-shot run never calls sendChunk() and terminates the
-        // Worker itself; there is no "give up the session" message, since killing the Worker does that.
+        // The entrypoint file is only the first chunk. A host that wants a persistent REPL session (so a later chunk
+        // sees an earlier chunk's declarations) keeps this Worker alive and posts further chunks via
+        // IHostPlugin.sendChunk, which requestChunk() below receives. A host that wants a one-shot run never calls
+        // sendChunk() and terminates the Worker itself; there is no "give up the session" message, since killing the
+        // Worker does that.
         //
         // A chunk that throws does not end the loop or reach RunnerStatus.STOPPED: one bad REPL line (a typo) must not
         // destroy earlier declarations. evaluateChunk implementations are expected to catch and report their own errors
@@ -91,9 +94,9 @@ export abstract class BasicEvaluator implements IEvaluator {
      * Waits until pendingWork has settled back to 0 (e.g. a chunk's set_timeout callbacks have all fired) before
      * startEvaluator moves on: after the initial file, and after every chunk of the loop below.
      *
-     * One settled wait proves only that pendingWork touched 0 at some past instant: a callback that matches its own work
-     * and at once begins the next (e.g. rescheduling itself) can call beginPendingWork() before this wakes up, so it
-     * re-checks.
+     * One settled wait proves only that pendingWork touched 0 at some past instant: a callback that matches its own
+     * work and at once begins the next (e.g. rescheduling itself) can call beginPendingWork() before this wakes up, so
+     * it re-checks.
      */
     private async awaitPendingWorkSettled(): Promise<void> {
         while (this.pendingWork > 0) {
