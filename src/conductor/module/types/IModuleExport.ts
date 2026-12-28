@@ -8,5 +8,5 @@ export interface IModuleExport {
     value: TypedValue<DataType>;
 
     /** If value is a function, provides its function signature. */
-    signature?: IFunctionSignature<any, any>; // TODO: allow richer typing somehow?
+    signature?: IFunctionSignature<any, any>; // TODO(#98): allow richer typing somehow?
 }

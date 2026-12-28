@@ -7,6 +7,6 @@ import type { PluginClass } from "../../conduit";
  */
 export async function importExternalPlugin(location: string): Promise<PluginClass> {
     const plugin = (await import(/* webpackIgnore: true */ location)).plugin as PluginClass;
-    // TODO: verify it is actually a plugin
+    // TODO(#97): verify it is actually a plugin
     return plugin;
 }
