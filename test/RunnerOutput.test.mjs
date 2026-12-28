@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { MessageChannel } from "node:worker_threads";
 
-import { ErrorType } from "../dist/common/index.js";
+import { ErrorType, EvaluatorError } from "../dist/common/index.js";
 import { Channel, Conduit } from "../dist/conduit/index.js";
 import { BasicHostPlugin } from "../dist/conductor/host/index.js";
 import { RunnerPlugin } from "../dist/conductor/runner/index.js";
@@ -81,6 +81,24 @@ test("output, errors, and results retain their order on one MessagePort", {timeo
         assert.ok(!plugin.channelAttach.includes(InternalChannelName.ERROR));
         assert.ok(!plugin.channelAttach.includes(InternalChannelName.RESULT));
     }
+});
+
+test("an error arrives with its name, position and other fields", {timeout: 5000}, async t => {
+    const {host, runner} = connectPlugins(t);
+    const done = Promise.withResolvers();
+    host.receiveError = done.resolve;
+    const error = new EvaluatorError("unknown name", 5, 8, "main.py");
+    error.context = () => {};
+    runner.sendError(error);
+    const received = await done.promise;
+
+    assert.ok(received instanceof Error);
+    const {name, message, errorType, rawMessage, line, column, fileName} = received;
+    assert.deepEqual(
+        {name, message, errorType, rawMessage, line, column, fileName},
+        {name: "EvaluatorError", message: "main.py:5:8: unknown name", errorType: ErrorType.EVALUATOR,
+            rawMessage: "unknown name", line: 5, column: 8, fileName: "main.py"}
+    );
 });
 
 test("result envelopes preserve falsy values and structured payloads", {timeout: 5000}, async t => {
