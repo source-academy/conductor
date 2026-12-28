@@ -8,6 +8,12 @@ import { InternalChannelName, InternalPluginId } from "../strings";
 import { RunnerStatus, ServiceMessageType, type Chunk, type IChunkMessage, type IIOMessage, type IRunnerOutputMessage, type IServiceMessage, type IStatusMessage, } from "../types";
 import { type EvaluatorClass, type IEvaluator, type IInterfacableEvaluator, type IRunnerPlugin } from "./types";
 
+function errorFields(error: ConductorError): Record<string, string | number | boolean> {
+    // `name` is listed because a subclass may define it on its prototype.
+    const entries = [["name", error?.name], ...Object.entries(error ?? {})];
+    return Object.fromEntries(entries.filter(([, value]) => ["string", "number", "boolean"].includes(typeof value)));
+}
+
 @checkIsPluginClass
 export class RunnerPlugin implements IRunnerPlugin {
     id = InternalPluginId.RUNNER_MAIN;
@@ -66,7 +72,7 @@ export class RunnerPlugin implements IRunnerPlugin {
     }
 
     sendError(error: ConductorError): void {
-        this.__outputChannel.send({ kind: "error", error });
+        this.__outputChannel.send({ kind: "error", error, fields: errorFields(error) });
         this.__sentCount++;
     }
 

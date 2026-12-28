@@ -61,7 +61,7 @@ export abstract class BasicHostPlugin implements IHostPlugin {
                 this.receiveOutput?.(message.message);
                 break;
             case "error":
-                this.receiveError?.(message.error);
+                this.receiveError?.(Object.assign(message.error, message.fields));
                 break;
             case "result":
                 this.receiveResult?.(message.result);
