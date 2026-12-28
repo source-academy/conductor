@@ -43,7 +43,7 @@ export function makeRpc<ISelf, IOther>(channel: IChannel<IRpcMessage>, self: ISe
         }
     });
 
-    return new Proxy(otherCallbacks, { // TODO: transferring functions
+    return new Proxy(otherCallbacks, { // TODO(#99): transferring functions
         get(target, p, receiver) {
             const cb = Reflect.get(target, p, receiver);
             if (cb) return cb;

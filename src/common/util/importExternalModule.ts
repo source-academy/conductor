@@ -9,6 +9,6 @@ import { importExternalPlugin } from "./importExternalPlugin";
  */
 export async function importExternalModule(location: string): Promise<PluginClass<any, IModulePlugin>> {
     const plugin = await importExternalPlugin(location) as PluginClass<any, IModulePlugin>;
-    // TODO: additional verification it is a module
+    // TODO(#97): additional verification it is a module
     return plugin;
 }
