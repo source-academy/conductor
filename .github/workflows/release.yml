@@ -100,7 +100,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.pack.outputs.artifact }}
           path: release
-      - run: npm publish release/conductor.tgz --access public --provenance --ignore-scripts
+      - run: npm publish ./release/conductor.tgz --access public --provenance --ignore-scripts
 
   release:
     needs: publish
